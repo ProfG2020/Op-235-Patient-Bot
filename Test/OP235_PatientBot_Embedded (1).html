@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OP235 Patient Bot (Embedded)</title>
+  <style>
+    :root { --pad: 12px; --radius: 10px; --maxw: 900px; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; margin: 0; background: #f7f7f9; color: #111; }
+    .app { max-width: var(--maxw); margin: 0 auto; padding: 0; display: flex; flex-direction: column; min-height: 100vh; }
+    header { padding: 16px; background: white; border-bottom: 1px solid #e6e6ee; position: sticky; top: 0; z-index: 10; }
+    header h1 { font-size: 18px; margin: 0 0 6px; }
+    header .sub { font-size: 13px; color: #666; }
+    .controls { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+    select, button { padding: 8px 10px; border-radius: 8px; border: 1px solid #d0d0da; background: #fff; }
+    button { cursor: pointer; }
+    .chat { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+    .bubble { max-width: 80%; padding: 10px 12px; border-radius: var(--radius); line-height: 1.4; white-space: pre-wrap; }
+    .from-patient { background: #ffffff; border: 1px solid #e6e6ee; }
+    .from-user { background: #2458e2; color: white; margin-left: auto; }
+    .composer { display: flex; gap: 10px; padding: 12px; background: white; border-top: 1px solid #e6e6ee; }
+    .composer textarea { flex: 1; border: 1px solid #d0d0da; border-radius: 10px; padding: 10px; resize: vertical; min-height: 44px; }
+    .meta { font-size: 12px; color: #666; padding: 0 16px 8px; }
+    .pill { display: inline-block; background: #eef2ff; color: #2458e2; padding: 2px 8px; border-radius: 999px; font-size: 12px; margin-left: 6px; }
+    .footer { font-size: 12px; color: #666; text-align: center; padding: 10px 0 14px; }
+    .flexrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .hidden { display: none !important; }
+    .notice { background:#fffbe6;border:1px solid #ffec99;padding:8px 10px;border-radius:8px;font-size:12px }
+    .grid { display:grid; gap:8px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+    .card { background:#fff; border:1px solid #eee; border-radius:10px; padding:10px }
+    .card h3 { margin: 0 0 6px; font-size: 14px }
+    .card p { margin: 2px 0; font-size: 12px; color: #333 }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>OP235 Virtual Patient <span class="pill">Interactive</span></h1>
+    <div class="sub">Interview the patient, gather measurements, then propose Rx, lens design, frame, and lab ticket details.</div>
+    <div class="controls">
+      <label for="scenario">Case:</label>
+      <select id="scenario"></select>
+      <button id="startBtn">Start Case</button>
+      <button id="resetBtn" title="Clear chat & start over">Reset</button>
+      <button id="exportBtn" title="Download chat transcript as .txt">Export Transcript</button>
+    </div>
+  </header>
+
+  <div class="meta">
+    <span id="caseMeta"></span>
+  </div>
+
+  <div class="chat" id="chat"></div>
+
+  <div class="composer">
+    <textarea id="input" placeholder="Ask the patient about tasks, distances (cm), lighting, symptoms, past lens performance..."></textarea>
+    <button id="sendBtn">Send</button>
+  </div>
+
+  <div class="footer">
+    Tip: Ask for monocular PDs, fitting heights/seg heights, vertex distance, pantoscopic tilt, and wrap when relevant.
+  </div>
+</div>
+
+<script>
+// ---------- Data ----------
+const CASES = [
+  {id:"A", name:"Jamie R.", age:43, sex:"F", occupation:"Tax accountant",
+   tasks:"Dual 27\" monitors ~65 cm; evening tablet reading",
+   symptoms:"Afternoon blur at intermediate, fatigue, night halos",
+   history:"PAL 4 years old; AR scratched; no prism history",
+   rxOD:"-2.00 -0.75 x175 (20/20)", rxOS:"-1.75 -0.50 x010 (20/20)", add:"+1.50",
+   must:"Lightweight, professional frame; hates edge reflections; mid-high budget",
+   ask:"Screens slightly above eye level; typical VDT lighting; dry office air",
+   notes:"Evaluate modern PAL vs office lens; justify blue-control only if appropriate"
+  },
+  {id:"B", name:"Carlos T.", age:52, sex:"M", occupation:"CNC machinist",
+   tasks:"Precision machining; occasional outdoor forklift",
+   symptoms:"Eyestrain; needs protection",
+   history:"No prism history",
+   rxOD:"+0.25 -1.25 x180 (20/20)", rxOS:"pl -1.00 x005 (20/20)", add:"+2.00",
+   must:"ANSI Z87.1 frame/lenses + side shields; scratch & fog resistance",
+   ask:"LED task lights; dust/oil exposure; wants Rx sun clip",
+   notes:"Intermediate width matters; coatings must be safety-compatible"
+  },
+  {id:"C", name:"Priya N.", age:36, sex:"F", occupation:"Software PM",
+   tasks:"Three monitors (55–70 cm)",
+   symptoms:"Near fatigue; rare night driving",
+   history:"No prior PAL",
+   rxOD:"-3.50 DS", rxOS:"-3.75 -0.50 x170", add:"None",
+   must:"Consider anti-fatigue SV or office lens",
+   ask:"Desk lighting and posture details",
+   notes:"Compare early PAL vs office/relax lens"
+  },
+  {id:"D", name:"Elena S.", age:68, sex:"F", occupation:"Retired teacher",
+   tasks:"Reading, gardening, choir",
+   symptoms:"Glare and photosensitivity outdoors",
+   history:"Cataract surgery 2 yrs ago; no complications",
+   rxOD:"+0.25 -0.75 x165", rxOS:"+0.50 -0.50 x020", add:"+2.25",
+   must:"Photochromic or polarized sun Rx; quality AR",
+   ask:"Prefers larger frame style",
+   notes:"Discuss sun options & night driving glare"
+  },
+  {id:"E", name:"Marcus B.", age:27, sex:"M", occupation:"Graphic designer",
+   tasks:"Color-critical monitor work ~60 cm",
+   symptoms:"Occasional headaches; dry eyes",
+   history:"SV with old AR",
+   rxOD:"-1.25 -0.50 x005", rxOS:"-1.50 DS", add:"None",
+   must:"Low-reflection AR; minimal color shift",
+   ask:"Ambient lighting 400–500 lux",
+   notes:"Blue-control only if justified; tear film hygiene"
+  },
+  {id:"F", name:"Nora L.", age:8, sex:"F", occupation:"Student",
+   tasks:"Classroom, playground",
+   symptoms:"Near blur; squinting",
+   history:"Family history of myopia",
+   rxOD:"-2.50 DS", rxOS:"-2.25 DS", add:"None",
+   must:"Impact-resistant lenses; durable frame",
+   ask:"Pediatric PD method; head movement during measure",
+   notes:"Parent education; consider myopia mgmt referral"
+  },
+  {id:"G", name:"Samir K.", age:59, sex:"M", occupation:"Chef",
+   tasks:"Hot kitchen; steam; rapid movement",
+   symptoms:"Fogging; sweat slippage",
+   history:"Progressive user 6 yrs",
+   rxOD:"-0.75 -0.75 x090", rxOS:"-1.00 -0.50 x100", add:"+2.25",
+   must:"AR-compatible anti-fog; hydrophobic; secure fit",
+   ask:"Variable temps; proximity to heat sources",
+   notes:"Frame material & temple grip considerations"
+  },
+  {id:"H", name:"Ava P.", age:31, sex:"F", occupation:"Cyclist & marketer",
+   tasks:"Road cycling; office work ~70 cm",
+   symptoms:"Wind/UV sensitivity outdoors",
+   history:"Uses plano sports wrap; wants Rx",
+   rxOD:"-3.00 -0.50 x175", rxOS:"-3.25 DS", add:"None",
+   must:"Wrap-compatible Rx sun; polarized",
+   ask:"Base curve & decentration considerations",
+   notes:"Explain wrap compensation & FOV trade-offs"
+  },
+  {id:"I", name:"David W.", age:72, sex:"M", occupation:"Retired engineer",
+   tasks:"Reading; woodworking",
+   symptoms:"Vertical diplopia when tired",
+   history:"Old prism in FT-28",
+   rxOD:"+1.00 -1.00 x180  1Δ BD", rxOS:"+1.25 -0.75 x005  1Δ BU", add:"+2.50",
+   must:"Stable prism; wide near zone",
+   ask:"Bench work distances",
+   notes:"Seg placement with prism; weight considerations"
+  },
+  {id:"J", name:"Leila M.", age:45, sex:"F", occupation:"Nurse (night shift)",
+   tasks:"Electronic charting 60–70 cm; bright OR lights",
+   symptoms:"Dryness; night glare",
+   history:"Soft contacts part-time",
+   rxOD:"-4.50 DS", rxOS:"-4.75 DS", add:"+1.25",
+   must:"AR for night; moisture-friendly choices",
+   ask:"Switching between contacts & specs",
+   notes:"Educate on adaptation when alternating modalities"
+  }
+];
+
+// Simple rule-based "patient" responder
+function patientReply(question, s) {
+  const q = question.toLowerCase();
+  const parts = [];
+
+  // Opening clarifications
+  if (q.includes("name")) parts.push(`I'm ${s.name}.`);
+  if (q.includes("age") || q.includes("old")) parts.push(`I'm ${s.age} years old.`);
+  if (q.includes("work") || q.includes("job") || q.includes("occupation")) parts.push(`I work as a ${s.occupation}. Tasks: ${s.tasks}.`);
+  if (q.includes("complaint") || q.includes("bother") || q.includes("symptom") || q.includes("issue")) parts.push(`Main issues: ${s.symptoms}.`);
+  if (q.includes("history") || q.includes("previous") || q.includes("old") && q.includes("glasses")) parts.push(`History: ${s.history}.`);
+  if (q.includes("rx") || q.includes("prescription")) parts.push(`Starting Rx — OD: ${s.rxOD}; OS: ${s.rxOS}; Add: ${s.add}.`);
+  if (q.includes("distance") || q.includes("cm")) parts.push(`Typical working distances: ${s.tasks}.`);
+  if (q.includes("lighting") || q.includes("light")) parts.push(`Lighting details: ${s.ask}.`);
+  if (q.includes("screen") || q.includes("monitor")) parts.push(`Screens & ergonomics: ${s.tasks}; ${s.ask}.`);
+  if (q.includes("preference") || q.includes("frame")) parts.push(`Preferences & must-haves: ${s.must}.`);
+  if (q.includes("safety") || q.includes("ansi") || q.includes("z87")) parts.push(`Safety need: ${s.must}.`);
+  if (q.includes("fog")) parts.push(`Fogging concerns: ${s.symptoms}; coatings: ${s.must}.`);
+  if (q.includes("prism")) parts.push(`Prism history: ${s.history}. Rx includes: OD/OS details as above.`);
+
+  // If nothing matched, offer helpful nudge
+  if (parts.length === 0) {
+    const nudges = [
+      "Could you clarify what measurement you need? (monocular PDs, fitting heights, vertex distance, pantoscopic tilt, wrap)",
+      "Do you want details about tasks, distances (in cm), lighting, posture, or past lens performance?",
+      "I can share preferences, must-haves, or more about symptoms."
+    ];
+    return nudges[Math.floor(Math.random()*nudges.length)];
+  }
+  return parts.join(" ");
+}
+
+// ---------- UI ----------
+const chatEl = document.getElementById('chat');
+const inputEl = document.getElementById('input');
+const sendBtn = document.getElementById('sendBtn');
+const startBtn = document.getElementById('startBtn');
+const resetBtn = document.getElementById('resetBtn');
+const exportBtn = document.getElementById('exportBtn');
+const scenarioSel = document.getElementById('scenario');
+const caseMeta = document.getElementById('caseMeta');
+
+let current = null;
+let transcript = [];
+
+function addBubble(text, from='patient') {
+  const div = document.createElement('div');
+  div.className = 'bubble ' + (from === 'patient' ? 'from-patient' : 'from-user');
+  div.textContent = text;
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+  transcript.push((from === 'patient' ? 'Patient: ' : 'Student: ') + text);
+}
+
+function setCaseMeta(s) {
+  caseMeta.textContent = s
+    ? `Case ${s.id} — ${s.name}, ${s.age}, ${s.sex} — ${s.occupation}`
+    : '';
+}
+
+function startCase() {
+  const id = scenarioSel.value;
+  current = CASES.find(c => c.id === id);
+  transcript = [];
+  chatEl.innerHTML = '';
+  setCaseMeta(current);
+  const intro = `Hi, I'm ${current.name}. I'm here for new glasses. I ${current.symptoms.toLowerCase()}. I ${current.occupation ? 'work as a ' + current.occupation + '.' : ''}`;
+  addBubble(intro, 'patient');
+  addBubble("You can ask about my tasks & distances (cm), lighting/posture, past lens performance, and preferences. When ready, present your final plan.", 'patient');
+}
+
+function resetCase() {
+  startCase();
+}
+
+function sendMessage() {
+  const text = inputEl.value.trim();
+  if (!text || !current) return;
+  addBubble(text, 'user');
+  inputEl.value = '';
+  setTimeout(() => {
+    const reply = patientReply(text, current);
+    addBubble(reply, 'patient');
+  }, 250);
+}
+
+function exportTranscript() {
+  const s = `OP235 Virtual Patient Transcript\n${caseMeta.textContent}\n\n` + transcript.join('\n');
+  const blob = new Blob([s], {type: 'text/plain'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `OP235_Case_${current ? current.id : 'NA'}_Transcript.txt`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+// Populate dropdown and URL param
+function initCases() {
+  CASES.forEach(c => {
+    const opt = document.createElement('option');
+    opt.value = c.id; opt.textContent = `${c.id} — ${c.name}`;
+    scenarioSel.appendChild(opt);
+  });
+  const params = new URLSearchParams(window.location.search);
+  const caseParam = (params.get('case') || '').toUpperCase();
+  if (caseParam && CASES.find(c => c.id === caseParam)) {
+    scenarioSel.value = caseParam;
+  }
+  startCase();
+}
+
+// Events
+sendBtn.addEventListener('click', sendMessage);
+inputEl.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } });
+startBtn.addEventListener('click', startCase);
+resetBtn.addEventListener('click', resetCase);
+exportBtn.addEventListener('click', exportTranscript);
+
+// Boot
+initCases();
+</script>
+</body>
+</html>
